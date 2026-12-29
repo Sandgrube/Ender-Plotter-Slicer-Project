@@ -63,6 +63,8 @@ def _collect_world_polylines(document: PlotterDocument) -> list[Polyline]:
     polylines: list[Polyline] = []
     for obj in document.visible_objects():
         for polyline in obj.world_polylines():
+            if any(not isfinite(p.x) or not isfinite(p.y) for p in polyline.points):
+                raise ValueError(f"Object '{obj.name}' contains non-finite coordinates.")
             if not polyline.is_valid():
                 continue
             if isinstance(obj, RasterObject):
@@ -90,7 +92,9 @@ class _GCodeBuilder:
 
     def comment(self, text: str) -> None:
         if self.document.gcode.include_comments:
-            self.lines.append(f"; {text}")
+            # Profile names are user editable; a line break must never turn a
+            # generated comment into executable G-code.
+            self.lines.extend(f"; {part}" for part in text.splitlines())
 
     def raw(self, line: str) -> None:
         if line.strip():
@@ -157,6 +161,30 @@ def generate_gcode(document: PlotterDocument) -> GCodeResult:
         value = getattr(document.profile, name)
         if not isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive.")
+    profile = document.profile
+    for name in ("work_area_width_mm", "work_area_height_mm"):
+        value = getattr(profile, name)
+        if not isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive.")
+    for name in ("pen_down_z_mm", "pen_up_z_mm", "retract_z_mm",
+                 "work_offset_x_mm", "work_offset_y_mm", "output_rotation_deg"):
+        if not isfinite(getattr(profile, name)):
+            raise ValueError(f"{name} must be finite.")
+    if not profile.pen_down_z_mm < profile.pen_up_z_mm <= profile.retract_z_mm:
+        raise ValueError("Pen-down Z must be below pen-up Z, and retract Z must be at least pen-up Z.")
+    for name in ("width_mm", "height_mm"):
+        value = getattr(document.page, name)
+        if not isfinite(value) or value <= 0:
+            raise ValueError(f"Page {name} must be finite and positive.")
+
+    def check_machine_point(point: Point) -> None:
+        # Allow negligible floating-point error from rotation at bed edges.
+        if not (isfinite(point.x) and isfinite(point.y) and
+                -1e-9 <= point.x <= profile.work_area_width_mm + 1e-9 and
+                -1e-9 <= point.y <= profile.work_area_height_mm + 1e-9):
+            raise ValueError(f"Machine XY ({point.x:g}, {point.y:g}) lies outside the configured work area.")
+
+    check_machine_point(Point(profile.safe_start_x_mm, profile.safe_start_y_mm))
     polylines = _collect_world_polylines(document)
     if document.gcode.optimize_order:
         polylines = _optimise_order(polylines)
@@ -166,6 +194,10 @@ def generate_gcode(document: PlotterDocument) -> GCodeResult:
                  closed=polyline.closed, allow_join=polyline.allow_join)
         for polyline in polylines
     ]
+
+    for polyline in mapped_polylines:
+        for point in polyline.points:
+            check_machine_point(point)
 
     lines: list[str] = []
     preview = PreviewBundle()

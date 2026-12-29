@@ -169,6 +169,8 @@ pytest
 
 ## Safety notes
 
+The generator rejects non-finite coordinates and feeds, invalid pen-clearance ordering, and generated XY moves outside the configured rectangular work area (0 to width/height, after all output transforms and offsets), including the configured parking coordinate. The start and end G-code blocks are trusted user-authored commands and are not interpreted or checked by this guard. This check is not a collision simulation or a substitute for configuring the true machine travel and clearances.
+
 This software produces machine movement commands. Always inspect the preview and the exported G-code before running it on real hardware. Keep the first run slow, stay near the printer and make sure the pen holder cannot crash into clips, bed screws or the frame.
 
 ## License
